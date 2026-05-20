@@ -9,9 +9,24 @@ permissions:
   contents: write
 
 jobs:
-  build-windows:
-    name: Build Windows exe
-    runs-on: windows-latest
+  # ── 三平台原生編譯 ──────────────────────────────────────────────
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            artifact_name: Ferret.exe
+            asset_name: Ferret-windows-x86_64.exe
+
+          - os: ubuntu-latest
+            artifact_name: Ferret
+            asset_name: Ferret-linux-x86_64
+
+          - os: macos-latest
+            artifact_name: Ferret
+            asset_name: Ferret-macos-aarch64
 
     steps:
       - name: Checkout
@@ -27,11 +42,51 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: windows-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: windows-cargo-
+          key: ${{ matrix.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ matrix.os }}-cargo-
+
+      # Linux 需要 GTK3（rfd 資料夾對話框）與 wgpu 所需的圖形函式庫
+      - name: Install Linux dependencies
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgtk-3-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libssl-dev \
+            libvulkan-dev
 
       - name: Build release
         run: cargo build --release
+
+      - name: Rename binary
+        shell: bash
+        run: |
+          mv target/release/${{ matrix.artifact_name }} \
+             target/release/${{ matrix.asset_name }}
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset_name }}
+          path: target/release/${{ matrix.asset_name }}
+          retention-days: 1
+
+  # ── 三平台都完成後建立 Release ────────────────────────────────────
+  release:
+    name: Create GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
 
       - name: Create GitHub Release
         uses: ncipollo/release-action@v1
@@ -42,10 +97,20 @@ jobs:
             ## Ferret ${{ github.ref_name }}
 
             ### 下載
-            點擊下方 **Assets** 中的 `Ferret.exe`，直接執行，無需安裝。
 
-            ### 系統需求
-            Windows 10 / 11（x86-64）
-          artifacts: target/release/Ferret.exe
+            | 平台 | 檔案 |
+            |------|------|
+            | Windows 10/11 (x86-64) | `Ferret-windows-x86_64.exe` |
+            | Linux (x86-64) | `Ferret-linux-x86_64` |
+            | macOS (Apple Silicon) | `Ferret-macos-aarch64` |
+
+            > **Linux** 執行前請確認已安裝 GTK3：`sudo apt install libgtk-3-0`
+            > **macOS** 首次執行若出現安全性警告，請至「系統設定 → 隱私權與安全性」允許執行。
+
+            ### 無需安裝，下載後直接執行。
+          artifacts: |
+            artifacts/Ferret-windows-x86_64.exe
+            artifacts/Ferret-linux-x86_64
+            artifacts/Ferret-macos-aarch64
           artifactContentType: application/octet-stream
           token: ${{ secrets.GITHUB_TOKEN }}
